@@ -1,0 +1,447 @@
+--- a/app/src/main/java/com/example/MainActivity.kt
++++ b/app/src/main/java/com/example/MainActivity.kt
+@@ -36,6 +36,7 @@
+ import com.example.ui.navigation.ParentQuizManageRoute
+ import com.example.ui.navigation.ScreensaverPreviewRoute
+ import com.example.ui.navigation.SetupRoute
++import com.example.ui.navigation.parentManagementNavigation
+ import com.example.ui.navigation.WallpaperEditorRoute
+ import androidx.activity.compose.rememberLauncherForActivityResult
+ import androidx.activity.result.contract.ActivityResultContracts
+@@ -56,12 +57,6 @@
+ import com.example.ui.screens.ChildReadingMissionScreen
+ import com.example.ui.screens.ChildScreensaverScreen
+ import com.example.ui.screens.ChildStatusScreen
+-import com.example.ui.screens.ParentAuthScreen
+-import com.example.ui.screens.ParentDashboardScreen
+-import com.example.ui.screens.ParentErrandManageScreen
+-import com.example.ui.screens.ParentErrorLogScreen
+-import com.example.ui.screens.ParentQuizManageScreen
+-import com.example.ui.screens.ParentReadingMissionScreen
+ import com.example.ui.screens.SetupScreen
+ import com.example.ui.screens.VoiceEnrollmentScreen
+ import com.example.ui.screens.WallpaperEditorScreen
+@@ -116,7 +111,8 @@
+                         }
+                     }
+                 }
+-                val uiState by viewModel.uiState.collectAsStateWithLifecycle()
++                val observedState = viewModel.uiState.collectAsStateWithLifecycle()
++                val uiState by observedState
+                 val navController = rememberNavController()
+                 val hasRequiredAdminEntryPermissions = remember {
+                     PermissionManager.areRequiredAdminEntryPermissionsGranted(this@MainActivity)
+@@ -453,138 +449,15 @@
+                         )
+                     }
+ 
+-                    composable<ParentAuthRoute> { entry ->
+-                        val args = entry.toRoute<ParentAuthRoute>()
+-                        ParentAuthScreen(
+-                            state = uiState,
+-                            forLauncherExit = args.forLauncherExit,
+-                            onSetupPin = viewModel::setupParentPin,
+-                            onVerifyPin = viewModel::verifyParentPin,
+-                            onSignInSupabase = viewModel::signInParent,
+-                            onSignUpSupabase = viewModel::signUpParent,
+-                            onAuthorizedExitChildMode = {
+-                                viewModel.exitChildLockMode(this@MainActivity)
+-                            },
+-                            onAuthenticatedToDashboard = {
+-                                navController.navigate(ParentDashboardRoute) {
+-                                    popUpTo<ParentAuthRoute> { inclusive = true }
+-                                    launchSingleTop = true
+-                                }
+-                            },
+-                            onCancel = {
+-                                if (!navController.popBackStack()) {
+-                                    navController.navigate(SetupRoute) {
+-                                        launchSingleTop = true
+-                                    }
+-                                }
+-                            }
+-                        )
+-                    }
+-
+-                    composable<ParentDashboardRoute> {
+-                        ParentDashboardScreen(
+-                            state = uiState,
+-                            onSelectTab = viewModel::selectParentTab,
+-                            onPairDevice = viewModel::pairFamilyDevice,
+-                            onUnlinkDevice = viewModel::unlinkDevice,
+-                            onUpdateAppPolicy = viewModel::updateAppPolicy,
+-                            onUpdateAllAppsAllowed = viewModel::updateAllAppsAllowed,
+-                            onUpdateAllAppsManaged = viewModel::updateAllAppsManaged,
+-                            onGrantAppExtraTime = viewModel::grantExtraTimeForApp,
+-                            onResetAndLockApp = viewModel::resetAndLockApp,
+-                            onUpdateLocationSettings = viewModel::updateLocationSettings,
+-                            onUpdateGpsIntervals = viewModel::updateGpsIntervals,
+-                            onRefreshLocation = viewModel::refreshLocationNow,
+-                            onReconnectLocation = viewModel::reconnectLocationAndSync,
+-                            onSyncPendingLocations = viewModel::syncPendingLocationsNow,
+-                            onSavePolicySettings = viewModel::saveProfileAndTimePolicy,
+-                            onSaveDailyTotalRules = viewModel::saveDailyTotalAndRewardRules,
+-                            onOpenWallpaperEditor = { uriString ->
+-                                navController.navigate(WallpaperEditorRoute(uriString = uriString))
+-                            },
+-                            onSelectSavedWallpaper = viewModel::selectSavedWallpaper,
+-                            onDeleteSavedWallpaper = viewModel::deleteSavedWallpaper,
+-                            onRestoreDefaultWallpaper = { viewModel.restoreDefaultWallpaper() },
+-                            onSaveSupabaseConfig = viewModel::saveSupabaseConfig,
+-                            onRespondAlert = viewModel::respondToAlert,
+-                            onRespondAlertWithMinutes = viewModel::respondToAlertWithMinutes,
+-                            onOfferCounteroffer = viewModel::offerAlternativeTime,
+-                            onConfirmAlertOnly = viewModel::confirmAlertOnly,
+-                            onMarkAlertRead = viewModel::markAlertRead,
+-                            onOpenQuizManager = {
+-                                navController.navigate(ParentQuizManageRoute)
+-                            },
+-                            onOpenErrandManager = {
+-                                navController.navigate(ParentErrandManageRoute)
+-                            },
+-                            onOpenReadingMissionManager = {
+-                                navController.navigate(ParentReadingMissionRoute)
+-                            },
+-                            onOpenAdminWizard = {
+-                                navController.navigate(AdminSetupWizardRoute)
+-                            },
+-                            onOpenPermissionSetup = {
+-                                navController.navigate(SetupRoute) {
+-                                    launchSingleTop = true
+-                                }
+-                            },
+-                            onSelectVoiceMaxDuration = viewModel::setVoiceMaxDuration,
+-                            onStartVoiceRecording = viewModel::startVoiceRecording,
+-                            onStopVoiceRecording = { viewModel.stopVoiceRecording(false) },
+-                            onToggleVoicePreview = viewModel::toggleVoicePreviewPlayback,
+-                            onReRecordVoice = viewModel::reRecordVoice,
+-                            onSaveVoiceDraft = viewModel::saveVoiceDraft,
+-                            onSendVoiceMessage = viewModel::sendRecordedVoiceMessage,
+-                            onSendDraftVoice = viewModel::sendDraftVoiceMessage,
+-                            onDeleteVoiceMessage = viewModel::deleteVoiceMessage,
+-                            onSyncVoiceMessages = viewModel::syncVoiceMessagesNow,
+-                            onPlayAudioClip = viewModel::playAudioClip,
+-                            onPauseAudioClip = viewModel::pauseAudioClip,
+-                            onStopAudioClip = viewModel::stopAudioClipPlayback,
+-                            onApproveReadingSubmission = viewModel::approveReadingSubmissionByParent,
+-                            onRequestReadingRetry = viewModel::requestReadingRetryByParent,
+-                            onRequestScreenCapture = viewModel::requestScreenCapture,
+-                            onTriggerOsConsentCapture = launchScreenCaptureConsent,
+-                            onDeleteScreenCapture = viewModel::deleteScreenCapture,
+-                            onDeleteAllScreenCaptures = viewModel::deleteAllScreenCaptures,
+-                            onSaveScreensaverSettings = viewModel::saveScreensaverSettings,
+-                            onSetScreensaverPin = { pin -> viewModel.setScreensaverPin(pin, true) },
+-                            onClearScreensaverPin = viewModel::clearScreensaverPin,
+-                            onPickScreensaverWallpaper = viewModel::applyScreensaverWallpaperFromUri,
+-                            onDeleteScreensaverWallpaper = viewModel::deleteScreensaverWallpaper,
+-                            onOpenScreensaverPreview = {
+-                                navController.navigate(ScreensaverPreviewRoute)
+-                            },
+-                            onOpenErrorLogs = {
+-                                navController.navigate(ParentErrorLogRoute)
+-                            },
+-                            onVerifyPin = viewModel::verifyParentPin,
+-                            onSetupPin = viewModel::setupParentPin,
+-                            onRemoveProtectionAfterPin = viewModel::removeDeviceProtectionAfterParentAuth,
+-                            onDeleteAllData = viewModel::deleteAllData,
+-                            onRefreshSystemStates = {
+-                                viewModel.refreshSystemStates()
+-                            },
+-                            onClearBanner = viewModel::clearBanner,
+-                            onLogoutExit = {
+-                                viewModel.enterChildLockMode(this@MainActivity)
+-                                navController.navigate(ChildHomeRoute) {
+-                                    popUpTo(0) { inclusive = true }
+-                                    launchSingleTop = true
+-                                }
+-                            }
+-                        )
+-                    }
+-
+-                    composable<ParentErrorLogRoute> {
+-                        ParentErrorLogScreen(
+-                            logs = uiState.errorLogs,
+-                            onBack = { navController.popBackStack() },
+-                            onExportShareFile = viewModel::exportErrorLogsToFile,
+-                            onBuildExportText = viewModel::buildErrorLogExportContent,
+-                            onClearLogs = viewModel::clearErrorLogs
+-                        )
+-                    }
++                    parentManagementNavigation(
++                        activity = this@MainActivity,
++                        navController = navController,
++                        state = observedState,
++                        viewModel = viewModel,
++                        launchScreenCaptureConsent = launchScreenCaptureConsent
++                    )
++
++
+ 
+                     composable<ScreensaverPreviewRoute> {
+                         val scCfg = uiState.config.screensaver
+@@ -610,53 +483,8 @@
+                         )
+                     }
+ 
+-                    composable<ParentQuizManageRoute> {
+-                        ParentQuizManageScreen(
+-                            state = uiState,
+-                            onToggleLearningEnabled = viewModel::setLearningActivityEnabled,
+-                            onSelectQuizTab = viewModel::selectParentQuizTab,
+-                            onStartEdit = viewModel::startEditingQuestion,
+-                            onSaveQuestion = viewModel::saveCustomQuestion,
+-                            onDuplicateQuestion = viewModel::duplicateQuestion,
+-                            onDeleteQuestion = viewModel::deleteQuestion,
+-                            onMoveQuestion = viewModel::moveQuestionOrder,
+-                            onSendToChild = viewModel::sendQuestionToChild,
+-                            onAddBankQuestion = viewModel::addRandomBankQuestionToQueue,
+-                            onUpdateQuizRules = viewModel::updateQuizRules,
+-                            onClearBanner = viewModel::clearBanner,
+-                            onBack = { navController.popBackStack() }
+-                        )
+-                    }
+-
+-                    composable<ParentErrandManageRoute> {
+-                        ParentErrandManageScreen(
+-                            state = uiState,
+-                            onSelectTab = viewModel::selectParentErrandTab,
+-                            onStartEdit = viewModel::startEditingErrand,
+-                            onSaveErrand = viewModel::saveErrandItem,
+-                            onDeleteErrand = viewModel::deleteErrandItem,
+-                            onClearBanner = viewModel::clearBanner,
+-                            onBack = { navController.popBackStack() }
+-                        )
+-                    }
+-
+-                    composable<ParentReadingMissionRoute> {
+-                        ParentReadingMissionScreen(
+-                            state = uiState,
+-                            onSaveMission = viewModel::saveReadingMission,
+-                            onToggleMissionActive = viewModel::toggleReadingMissionActive,
+-                            onDeleteMission = viewModel::deleteReadingMission,
+-                            onUpdateSettings = viewModel::updateReadingMissionSettings,
+-                            onApproveSubmission = viewModel::approveReadingSubmissionByParent,
+-                            onRequestRetry = viewModel::requestReadingRetryByParent,
+-                            onTogglePlayAudioClip = viewModel::toggleAudioClipPlayback,
+-                            onClearBanner = viewModel::clearBanner,
+-                            onBack = {
+-                                viewModel.stopAudioClipPlayback()
+-                                navController.popBackStack()
+-                            }
+-                        )
+-                    }
++
++
+ 
+                     composable<ChildVoiceEnrollmentRoute> {
+                         VoiceEnrollmentScreen(
+--- /dev/null
++++ b/app/src/main/java/com/example/ui/navigation/ParentManagementNavigation.kt
+@@ -0,0 +1,207 @@
++package com.example.ui.navigation
++
++import android.app.Activity
++import android.net.Uri
++import androidx.compose.runtime.State
++import androidx.navigation.NavGraphBuilder
++import androidx.navigation.NavHostController
++import androidx.navigation.compose.composable
++import androidx.navigation.toRoute
++import com.example.data.local.ScreenCaptureEntity
++import com.example.ui.screens.ParentAuthScreen
++import com.example.ui.screens.ParentDashboardScreen
++import com.example.ui.screens.ParentErrandManageScreen
++import com.example.ui.screens.ParentErrorLogScreen
++import com.example.ui.screens.ParentQuizManageScreen
++import com.example.ui.screens.ParentReadingMissionScreen
++import com.example.viewmodel.HappyChildrenUiState
++import com.example.viewmodel.HappyChildrenViewModel
++
++internal fun NavGraphBuilder.parentManagementNavigation(
++    activity: Activity,
++    navController: NavHostController,
++    state: State<HappyChildrenUiState>,
++    viewModel: HappyChildrenViewModel,
++    launchScreenCaptureConsent: (ScreenCaptureEntity) -> Unit
++) {
++    composable<ParentAuthRoute> { entry ->
++        val args = entry.toRoute<ParentAuthRoute>()
++        ParentAuthScreen(
++            state = state.value,
++            forLauncherExit = args.forLauncherExit,
++            onSetupPin = viewModel::setupParentPin,
++            onVerifyPin = viewModel::verifyParentPin,
++            onSignInSupabase = viewModel::signInParent,
++            onSignUpSupabase = viewModel::signUpParent,
++            onAuthorizedExitChildMode = {
++                viewModel.exitChildLockMode(activity)
++            },
++            onAuthenticatedToDashboard = {
++                navController.navigate(ParentDashboardRoute) {
++                    popUpTo<ParentAuthRoute> { inclusive = true }
++                    launchSingleTop = true
++                }
++            },
++            onCancel = {
++                if (!navController.popBackStack()) {
++                    navController.navigate(SetupRoute) {
++                        launchSingleTop = true
++                    }
++                }
++            }
++        )
++    }
++
++    composable<ParentDashboardRoute> {
++        ParentDashboardScreen(
++            state = state.value,
++            onSelectTab = viewModel::selectParentTab,
++            onPairDevice = viewModel::pairFamilyDevice,
++            onUnlinkDevice = viewModel::unlinkDevice,
++            onUpdateAppPolicy = viewModel::updateAppPolicy,
++            onUpdateAllAppsAllowed = viewModel::updateAllAppsAllowed,
++            onUpdateAllAppsManaged = viewModel::updateAllAppsManaged,
++            onGrantAppExtraTime = viewModel::grantExtraTimeForApp,
++            onResetAndLockApp = viewModel::resetAndLockApp,
++            onUpdateLocationSettings = viewModel::updateLocationSettings,
++            onUpdateGpsIntervals = viewModel::updateGpsIntervals,
++            onRefreshLocation = viewModel::refreshLocationNow,
++            onReconnectLocation = viewModel::reconnectLocationAndSync,
++            onSyncPendingLocations = viewModel::syncPendingLocationsNow,
++            onSavePolicySettings = viewModel::saveProfileAndTimePolicy,
++            onSaveDailyTotalRules = viewModel::saveDailyTotalAndRewardRules,
++            onOpenWallpaperEditor = { uriString ->
++                navController.navigate(WallpaperEditorRoute(uriString = uriString))
++            },
++            onSelectSavedWallpaper = viewModel::selectSavedWallpaper,
++            onDeleteSavedWallpaper = viewModel::deleteSavedWallpaper,
++            onRestoreDefaultWallpaper = { viewModel.restoreDefaultWallpaper() },
++            onSaveSupabaseConfig = viewModel::saveSupabaseConfig,
++            onRespondAlert = viewModel::respondToAlert,
++            onRespondAlertWithMinutes = viewModel::respondToAlertWithMinutes,
++            onOfferCounteroffer = viewModel::offerAlternativeTime,
++            onConfirmAlertOnly = viewModel::confirmAlertOnly,
++            onMarkAlertRead = viewModel::markAlertRead,
++            onOpenQuizManager = {
++                navController.navigate(ParentQuizManageRoute)
++            },
++            onOpenErrandManager = {
++                navController.navigate(ParentErrandManageRoute)
++            },
++            onOpenReadingMissionManager = {
++                navController.navigate(ParentReadingMissionRoute)
++            },
++            onOpenAdminWizard = {
++                navController.navigate(AdminSetupWizardRoute)
++            },
++            onOpenPermissionSetup = {
++                navController.navigate(SetupRoute) {
++                    launchSingleTop = true
++                }
++            },
++            onSelectVoiceMaxDuration = viewModel::setVoiceMaxDuration,
++            onStartVoiceRecording = viewModel::startVoiceRecording,
++            onStopVoiceRecording = { viewModel.stopVoiceRecording(false) },
++            onToggleVoicePreview = viewModel::toggleVoicePreviewPlayback,
++            onReRecordVoice = viewModel::reRecordVoice,
++            onSaveVoiceDraft = viewModel::saveVoiceDraft,
++            onSendVoiceMessage = viewModel::sendRecordedVoiceMessage,
++            onSendDraftVoice = viewModel::sendDraftVoiceMessage,
++            onDeleteVoiceMessage = viewModel::deleteVoiceMessage,
++            onSyncVoiceMessages = viewModel::syncVoiceMessagesNow,
++            onPlayAudioClip = viewModel::playAudioClip,
++            onPauseAudioClip = viewModel::pauseAudioClip,
++            onStopAudioClip = viewModel::stopAudioClipPlayback,
++            onApproveReadingSubmission = viewModel::approveReadingSubmissionByParent,
++            onRequestReadingRetry = viewModel::requestReadingRetryByParent,
++            onRequestScreenCapture = viewModel::requestScreenCapture,
++            onTriggerOsConsentCapture = launchScreenCaptureConsent,
++            onDeleteScreenCapture = viewModel::deleteScreenCapture,
++            onDeleteAllScreenCaptures = viewModel::deleteAllScreenCaptures,
++            onSaveScreensaverSettings = viewModel::saveScreensaverSettings,
++            onSetScreensaverPin = { pin -> viewModel.setScreensaverPin(pin, true) },
++            onClearScreensaverPin = viewModel::clearScreensaverPin,
++            onPickScreensaverWallpaper = viewModel::applyScreensaverWallpaperFromUri,
++            onDeleteScreensaverWallpaper = viewModel::deleteScreensaverWallpaper,
++            onOpenScreensaverPreview = {
++                navController.navigate(ScreensaverPreviewRoute)
++            },
++            onOpenErrorLogs = {
++                navController.navigate(ParentErrorLogRoute)
++            },
++            onVerifyPin = viewModel::verifyParentPin,
++            onSetupPin = viewModel::setupParentPin,
++            onRemoveProtectionAfterPin = viewModel::removeDeviceProtectionAfterParentAuth,
++            onDeleteAllData = viewModel::deleteAllData,
++            onRefreshSystemStates = {
++                viewModel.refreshSystemStates()
++            },
++            onClearBanner = viewModel::clearBanner,
++            onLogoutExit = {
++                viewModel.enterChildLockMode(activity)
++                navController.navigate(ChildHomeRoute) {
++                    popUpTo(0) { inclusive = true }
++                    launchSingleTop = true
++                }
++            }
++        )
++    }
++
++    composable<ParentErrorLogRoute> {
++        ParentErrorLogScreen(
++            logs = state.value.errorLogs,
++            onBack = { navController.popBackStack() },
++            onExportShareFile = viewModel::exportErrorLogsToFile,
++            onBuildExportText = viewModel::buildErrorLogExportContent,
++            onClearLogs = viewModel::clearErrorLogs
++        )
++    }
++
++    composable<ParentQuizManageRoute> {
++        ParentQuizManageScreen(
++            state = state.value,
++            onToggleLearningEnabled = viewModel::setLearningActivityEnabled,
++            onSelectQuizTab = viewModel::selectParentQuizTab,
++            onStartEdit = viewModel::startEditingQuestion,
++            onSaveQuestion = viewModel::saveCustomQuestion,
++            onDuplicateQuestion = viewModel::duplicateQuestion,
++            onDeleteQuestion = viewModel::deleteQuestion,
++            onMoveQuestion = viewModel::moveQuestionOrder,
++            onSendToChild = viewModel::sendQuestionToChild,
++            onAddBankQuestion = viewModel::addRandomBankQuestionToQueue,
++            onUpdateQuizRules = viewModel::updateQuizRules,
++            onClearBanner = viewModel::clearBanner,
++            onBack = { navController.popBackStack() }
++        )
++    }
++
++    composable<ParentErrandManageRoute> {
++        ParentErrandManageScreen(
++            state = state.value,
++            onSelectTab = viewModel::selectParentErrandTab,
++            onStartEdit = viewModel::startEditingErrand,
++            onSaveErrand = viewModel::saveErrandItem,
++            onDeleteErrand = viewModel::deleteErrandItem,
++            onClearBanner = viewModel::clearBanner,
++            onBack = { navController.popBackStack() }
++        )
++    }
++
++    composable<ParentReadingMissionRoute> {
++        ParentReadingMissionScreen(
++            state = state.value,
++            onSaveMission = viewModel::saveReadingMission,
++            onToggleMissionActive = viewModel::toggleReadingMissionActive,
++            onDeleteMission = viewModel::deleteReadingMission,
++            onUpdateSettings = viewModel::updateReadingMissionSettings,
++            onApproveSubmission = viewModel::approveReadingSubmissionByParent,
++            onRequestRetry = viewModel::requestReadingRetryByParent,
++            onTogglePlayAudioClip = viewModel::toggleAudioClipPlayback,
++            onClearBanner = viewModel::clearBanner,
++            onBack = {
++                viewModel.stopAudioClipPlayback()
++                navController.popBackStack()
++            }
++        )
++    }
++}
