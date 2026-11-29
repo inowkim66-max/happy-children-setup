@@ -1,0 +1,158 @@
+--- a/app/src/main/java/com/example/data/remote/SupabaseModels.kt
++++ b/app/src/main/java/com/example/data/remote/SupabaseModels.kt
+@@ -48,6 +48,28 @@
+     @SerialName("consume_reward_count_on_wrong_answer") val consumeRewardCountOnWrongAnswer: Boolean = false,
+     @SerialName("location_sharing_enabled") val locationSharingEnabled: Boolean,
+     @SerialName("last_seen_at") val lastSeenAtIso: String
++)
++
++@Serializable
++data class AppInventorySyncDto(
++    @SerialName("device_id") val deviceId: String,
++    @SerialName("package_name") val packageName: String,
++    @SerialName("app_name") val appName: String,
++    @SerialName("updated_at") val updatedAt: String
++)
++
++@Serializable
++data class AppPolicySyncDto(
++    @SerialName("device_id") val deviceId: String,
++    @SerialName("package_name") val packageName: String,
++    @SerialName("is_allowed") val isAllowed: Boolean,
++    @SerialName("daily_limit_minutes") val dailyLimitMinutes: Int,
++    @SerialName("allowed_start_hour") val allowedStartHour: Int,
++    @SerialName("allowed_end_hour") val allowedEndHour: Int,
++    @SerialName("policy_status") val policyStatus: String,
++    @SerialName("updated_at") val updatedAt: String,
++    @SerialName("is_game_app") val isGameApp: Boolean,
++    @SerialName("is_system_essential") val isSystemEssential: Boolean
+ )
+ 
+ @Serializable
+--- a/app/src/main/java/com/example/data/remote/SupabaseClient.kt
++++ b/app/src/main/java/com/example/data/remote/SupabaseClient.kt
+@@ -197,6 +197,30 @@
+         upsert = true
+     )
+ 
++    suspend fun syncAppInventory(
++        urlOverride: String,
++        anonKeyOverride: String,
++        accessToken: String,
++        apps: List<AppInventorySyncDto>
++    ): Result<Unit> = postRestTable(
++        urlOverride, anonKeyOverride, accessToken,
++        table = "app_inventory?on_conflict=device_id,package_name",
++        bodyJson = json.encodeToString(apps),
++        upsert = true
++    )
++
++    suspend fun syncAppPolicies(
++        urlOverride: String,
++        anonKeyOverride: String,
++        accessToken: String,
++        policies: List<AppPolicySyncDto>
++    ): Result<Unit> = postRestTable(
++        urlOverride, anonKeyOverride, accessToken,
++        table = "usage_policies?on_conflict=device_id,package_name",
++        bodyJson = json.encodeToString(policies),
++        upsert = true
++    )
++
+     suspend fun pushPolicyCommand(
+         urlOverride: String,
+         anonKeyOverride: String,
+--- a/app/src/main/java/com/example/data/repository/HappyChildrenRepository.kt
++++ b/app/src/main/java/com/example/data/repository/HappyChildrenRepository.kt
+@@ -41,6 +41,8 @@
+ import com.example.data.model.QuizRulesConfig
+ import com.example.data.model.QuizSentStatus
+ import com.example.data.model.RewardLedgerEntry
++import com.example.data.remote.AppInventorySyncDto
++import com.example.data.remote.AppPolicySyncDto
+ import com.example.data.remote.ChildDeviceSyncPayload
+ import com.example.data.remote.ErrandCouponSyncDto
+ import com.example.data.remote.ErrandItemSyncDto
+@@ -2587,6 +2589,51 @@
+         return txSync.isSuccess
+     }
+ 
++    /**
++     * Publishes the registered device's locally known apps and policy settings.
++     * It never applies a server policy to the child device.
++     */
++    suspend fun publishParentAppSettings() {
++        val cfg = preferences.configFlow.first()
++        if (!cfg.isPaired || !hasAuthenticatedRemoteSession(cfg)) return
++        val policies = appPolicyDao.getAllPoliciesOnce()
++        if (policies.isEmpty()) return
++        val updatedAt = SupabaseClient.isoNow()
++
++        for (batch in policies.chunked(200)) {
++            val current = preferences.configFlow.first()
++            if (!current.isPaired || current.deviceId != cfg.deviceId ||
++                current.supabaseAccessToken != cfg.supabaseAccessToken ||
++                current.supabaseUrlOverride != cfg.supabaseUrlOverride ||
++                current.supabaseAnonKeyOverride != cfg.supabaseAnonKeyOverride
++            ) return
++
++            val inventory = batch.map {
++                AppInventorySyncDto(cfg.deviceId, it.packageName, it.appName, updatedAt)
++            }
++            val remotePolicies = batch.map {
++                AppPolicySyncDto(
++                    deviceId = cfg.deviceId,
++                    packageName = it.packageName,
++                    isAllowed = it.isAllowed,
++                    dailyLimitMinutes = it.dailyLimitMinutes,
++                    allowedStartHour = it.allowedStartHour,
++                    allowedEndHour = it.allowedEndHour,
++                    policyStatus = it.policyStatus,
++                    updatedAt = updatedAt,
++                    isGameApp = it.isGameApp,
++                    isSystemEssential = it.isSystemEssential
++                )
++            }
++            supabaseClient.syncAppInventory(
++                cfg.supabaseUrlOverride, cfg.supabaseAnonKeyOverride, cfg.supabaseAccessToken, inventory
++            ).getOrThrow()
++            supabaseClient.syncAppPolicies(
++                cfg.supabaseUrlOverride, cfg.supabaseAnonKeyOverride, cfg.supabaseAccessToken, remotePolicies
++            ).getOrThrow()
++        }
++    }
++
+     private suspend fun syncCommandRemote(cfg: FamilyConfigState, command: PolicyCommandEntity) {
+         if (!hasAuthenticatedRemoteSession(cfg)) return
+         val deviceSync = ensureRemoteChildDeviceRegistered(cfg)
+--- a/app/src/main/java/com/example/monitoring/AppUsageMonitorService.kt
++++ b/app/src/main/java/com/example/monitoring/AppUsageMonitorService.kt
+@@ -93,6 +93,7 @@
+     private lateinit var overlayController: AppBlockOverlayController
+ 
+     private var monitorJob: Job? = null
++    private var parentAppSyncJob: Job? = null
+     private val cycleMutex = Mutex()
+     private var lastCycleErrorAt = 0L
+     private var suspensionInitialized = false
+@@ -161,6 +162,20 @@
+         }
+ 
+         ensureMonitoringLoopStarted()
++        if (parentAppSyncJob?.isActive != true) {
++            parentAppSyncJob = serviceScope.launch {
++                while (isActive) {
++                    try {
++                        repository.publishParentAppSettings()
++                    } catch (cancelled: kotlinx.coroutines.CancellationException) {
++                        throw cancelled
++                    } catch (error: Exception) {
++                        Log.w(TAG, "부모 앱용 설정 동기화 실패: ${error.javaClass.simpleName}")
++                    }
++                    delay(300_000L)
++                }
++            }
++        }
+         return START_STICKY
+     }
+ 
