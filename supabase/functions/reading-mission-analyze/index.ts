@@ -46,16 +46,6 @@ Deno.serve(async (req: Request) => {
   if (!supabaseUrl || !serviceKey || !publicKey) {
     return jsonResponse({ error: "Supabase server configuration missing" }, 500);
   }
-  if (!geminiApiKey.trim()) {
-    return jsonResponse(
-      {
-        errorCode: "GEMINI_API_KEY_NOT_CONFIGURED",
-        error: "Supabase Edge Function 시크릿에 GEMINI_API_KEY가 설정되지 않았습니다."
-      },
-      503
-    );
-  }
-
   const authHeader = req.headers.get("Authorization") ?? "";
   const tokenMatch = authHeader.match(/^Bearer\s+(.+)$/i);
   const jwt = tokenMatch?.[1]?.trim() ?? "";
@@ -111,7 +101,7 @@ Deno.serve(async (req: Request) => {
   }
   const { data: attempt, error: attemptError } = await adminClient
     .from("speaker_verification_attempts")
-    .select("child_voice_profiles!inner(consent_granted)")
+    .select("audio_sha256, child_voice_profiles!inner(consent_granted)")
     .eq("attempt_id", speakerAttemptId).eq("status", "VERIFIED")
     .eq("mission_id", missionId).eq("family_id", device.family_id).eq("device_id", deviceId)
     .eq("child_name", mission.child_name)
@@ -131,12 +121,70 @@ Deno.serve(async (req: Request) => {
   if (audioStoragePath !== `${path}.wav` && audioStoragePath !== `${path}.m4a`) {
     return jsonResponse({ error: "Invalid reading audio path" }, 400);
   }
-  const { data: audio, error: downloadError } = await userClient.storage
+  async function storedResult(): Promise<Response | null> {
+    const { data: saved, error } = await adminClient.from("reading_submissions")
+      .select("speaker_attempt_id, audio_storage_path, speaker_verified, passed, reward_granted, reward_minutes_granted, recognized_transcript, similarity_percent, omitted_words, repeated_words, uncertain_notes, feedback_ko")
+      .eq("submission_id", submissionId).eq("family_id", device.family_id)
+      .eq("device_id", deviceId).eq("mission_id", missionId).maybeSingle();
+    if (error) return jsonResponse({ error: "Could not load reading analysis" }, 500);
+    if (!saved) return null;
+    if (saved.speaker_attempt_id !== speakerAttemptId ||
+        saved.audio_storage_path !== audioStoragePath || !saved.speaker_verified) {
+      return jsonResponse({ error: "Reading submission already recorded" }, 409);
+    }
+
+    let reward: unknown = { granted: false, earnedMinutes: 0, reason: "READING_NOT_PASSED" };
+    if (saved.reward_granted) {
+      reward = { granted: true, alreadyClaimed: true, earnedMinutes: saved.reward_minutes_granted };
+    } else if (saved.passed) {
+      const { data, error: rewardError } = await adminClient.rpc("claim_reading_mission_reward", {
+        target_submission_id: submissionId
+      });
+      if (rewardError) return jsonResponse({ error: "Reading analysis saved but reward could not be checked" }, 503);
+      reward = data;
+    }
+
+    return jsonResponse({
+      submissionId,
+      speakerVerified: true,
+      analysis: {
+        transcript: saved.recognized_transcript,
+        similarityScore: saved.similarity_percent,
+        omittedSegments: saved.omitted_words,
+        repeatedSegments: saved.repeated_words,
+        uncertainNotes: saved.uncertain_notes,
+        passed: saved.passed,
+        feedbackKo: saved.feedback_ko
+      },
+      reward
+    }, 200);
+  }
+
+  const previous = await storedResult();
+  if (previous) return previous;
+
+  if (!geminiApiKey.trim()) {
+    return jsonResponse(
+      {
+        errorCode: "GEMINI_API_KEY_NOT_CONFIGURED",
+        error: "Supabase Edge Function 시크릿에 GEMINI_API_KEY가 설정되지 않았습니다."
+      },
+      503
+    );
+  }
+
+  const { data: audio, error: downloadError } = await adminClient.storage
     .from("hc-reading-audio").download(audioStoragePath);
   if (downloadError || !audio || !audio.size || audio.size > 10 * 1024 * 1024) {
     return jsonResponse({ error: "Reading audio is missing or exceeds the size limit" }, 400);
   }
-  const audioBase64 = uint8ToBase64(new Uint8Array(await audio.arrayBuffer()));
+  const audioBytes = await audio.arrayBuffer();
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", audioBytes));
+  const audioSha256 = Array.from(digest, byte => byte.toString(16).padStart(2, "0")).join("");
+  if (audioSha256 !== attempt.audio_sha256.toLowerCase()) {
+    return jsonResponse({ error: "Audio does not match the verified recording" }, 403);
+  }
+  const audioBase64 = uint8ToBase64(new Uint8Array(audioBytes));
   const mimeType = audioStoragePath.endsWith(".wav") ? "audio/wav" : "audio/mp4";
   const targetPassage = mission.passage_text;
   const passThresholdPercent = mission.pass_threshold_percent;
@@ -208,7 +256,10 @@ Deno.serve(async (req: Request) => {
       geminiJson?.candidates?.[0]?.content?.parts?.[0]?.text ?? "";
     const jsonClean = rawText.replace(/^```json\s*/i, "").replace(/```$/i, "").trim();
     const rawParsed = JSON.parse(jsonClean);
-    const similarity = Math.max(0, Math.min(100, Math.round(Number(rawParsed.similarityScore ?? 0))));
+    if (typeof rawParsed.similarityScore !== "number" || !Number.isFinite(rawParsed.similarityScore)) {
+      throw new Error("Invalid analysis score");
+    }
+    const similarity = Math.max(0, Math.min(100, Math.round(rawParsed.similarityScore)));
     const passed = similarity >= passThresholdPercent;
     parsedResult = {
       transcript: typeof rawParsed.transcript === "string" ? rawParsed.transcript : "",
@@ -248,30 +299,10 @@ Deno.serve(async (req: Request) => {
     analysis_status: parsedResult.passed ? "PASSED" : "FAILED",
     feedback_ko: parsedResult.feedbackKo
   });
-  if (saveError) {
-    return saveError.code === "23505"
-      ? jsonResponse({ error: "Reading submission already recorded" }, 409)
-      : jsonResponse({ error: "Could not save reading analysis" }, 500);
+  if (saveError && saveError.code !== "23505") {
+    return jsonResponse({ error: "Could not save reading analysis" }, 500);
   }
-
-  let rewardResult: unknown = { granted: false, earnedMinutes: 0, reason: "READING_NOT_PASSED" };
-  if (parsedResult.passed) {
-    const { data, error } = await adminClient.rpc("claim_reading_mission_reward", {
-      target_submission_id: submissionId
-    });
-    if (error) {
-      return jsonResponse({ error: "Reading analysis saved but reward could not be checked" }, 500);
-    }
-    rewardResult = data;
-  }
-
-  return jsonResponse(
-    {
-      submissionId,
-      speakerVerified: true,
-      analysis: parsedResult,
-      reward: rewardResult
-    },
-    200
-  );
+  const result = await storedResult();
+  if (result) return result;
+  return jsonResponse({ error: "Reading verification already used" }, 409);
 });
