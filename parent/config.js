@@ -1,0 +1,1 @@
+window.HC_CONFIG = {"url": "https://sxwfodmfqiykxhoqyrkv.supabase.co", "publicKey": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InN4d2ZvZG1mcWl5a3hob3F5cmt2Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTQ3MjQ2NDMsImV4cCI6MjExMDMwMDY0M30.TBb984FfFBTskPKCl5dMslcbs2HdPIHXDpWaHm3gfZo"};
