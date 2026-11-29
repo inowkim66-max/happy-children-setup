@@ -1,1 +1,10 @@
-YWx0ZXIgdGFibGUgcHVibGljLmxvY2F0aW9uX3VwZGF0ZXMKICBhZGQgY29sdW1uIGlmIG5vdCBleGlzdHMgcmVjb3JkX3V1aWQgdGV4dCwKICBhZGQgY29sdW1uIGlmIG5vdCBleGlzdHMgc3luY19zb3VyY2UgdGV4dCBub3QgbnVsbCBkZWZhdWx0ICdSRUFMVElNRScKICAgIGNoZWNrIChzeW5jX3NvdXJjZSBpbiAoJ1JFQUxUSU1FJywgJ09GRkxJTkVfQ0FDSEVEJywgJ01BTlVBTF9SRUZSRVNIJykpLAogIGFkZCBjb2x1bW4gaWYgbm90IGV4aXN0cyByZWNvcmRlZF9vZmZsaW5lIGJvb2xlYW4gbm90IG51bGwgZGVmYXVsdCBmYWxzZTsKCi0tIFBvc3RnUkVTVCBvbl9jb25mbGljdD1yZWNvcmRfdXVpZCBuZWVkcyBhIG5vbi1wYXJ0aWFsIHVuaXF1ZSBpbmRleC4KLS0gUG9zdGdyZVNRTCBzdGlsbCBhbGxvd3MgbXVsdGlwbGUgTlVMTHMgZm9yIG9sZGVyIGNsaWVudHMuCmNyZWF0ZSB1bmlxdWUgaW5kZXggaWYgbm90IGV4aXN0cyBsb2NhdGlvbl91cGRhdGVzX3JlY29yZF91dWlkX2tleQogIG9uIHB1YmxpYy5sb2NhdGlvbl91cGRhdGVzIChyZWNvcmRfdXVpZCk7Cg==
+alter table public.location_updates
+  add column if not exists record_uuid text,
+  add column if not exists sync_source text not null default 'REALTIME'
+    check (sync_source in ('REALTIME', 'OFFLINE_CACHED', 'MANUAL_REFRESH')),
+  add column if not exists recorded_offline boolean not null default false;
+
+-- PostgREST on_conflict=record_uuid needs a non-partial unique index.
+-- PostgreSQL still allows multiple NULLs for older clients.
+create unique index if not exists location_updates_record_uuid_key
+  on public.location_updates (record_uuid);
