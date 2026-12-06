@@ -147,11 +147,11 @@ const extraSettings=node('div');settingPanel.append(extraSettings);
 const hcUnifiedPanel=node('section',undefined,'panel');
 hcUnifiedPanel.dataset.section='dashboard quiz settings';
 document.querySelector('#parentArea .content').prepend(hcUnifiedPanel);
-let hcUnifiedTargets=new Set();
+let hcUnifiedTargets=null;
 function hcUnifiedRender(){
   hcUnifiedPanel.replaceChildren();
   if(!session||!devices.length)return;
-  if(!hcUnifiedTargets.size)hcUnifiedTargets=new Set(devices.map(d=>d.id));
+  if(hcUnifiedTargets===null)hcUnifiedTargets=new Set(devices.map(d=>d.id));
   const heading=node('h3','🏠 통합 부모 관리 · 아이별 / 전체 설정');
   hcUnifiedPanel.append(heading);
   hcUnifiedPanel.append(node('p','여기서 대상을 선택하면 학습·보상·쇼츠·금지어가 선택한 아이들에게 각각 전송됩니다.','notice'));
@@ -173,7 +173,7 @@ function hcUnifiedRender(){
     wrap.append(node('span',label)); const el=document.createElement(type==='textarea'?'textarea':'input');
     if(type!=='textarea')el.type=type;
     el.value=value;
-    el.style.cssText='min-width:160px;max-width:100%;flex:1;padding:8px;border:1px solid #becde3;border-radius:8px;font-size:16px';
+    el.style.cssText=type==='checkbox'?'width:20px;height:20px;flex:none;':'min-width:160px;max-width:100%;flex:1;padding:8px;border:1px solid #becde3;border-radius:8px;font-size:16px';
     wrap.append(el);parent.append(wrap);return el;
   }
   function fold(title){
