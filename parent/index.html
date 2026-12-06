@@ -142,6 +142,138 @@ const mapPanel=original.location[0], timePanel=original.limits[0], appPanel=orig
 const locationBox=node('div',undefined,'hc-live-map');mapPanel.querySelector('.map').after(locationBox);
 const timeNotice=timePanel.querySelector('.row span');const appList=node('div');appPanel.append(appList);const alertList=node('div');alertPanel.append(alertList);
 const extraSettings=node('div');settingPanel.append(extraSettings);
+
+// V1.3.14 shared family operations; existing per-child dashboard remains readable.
+const hcUnifiedPanel=node('section',undefined,'panel');
+hcUnifiedPanel.dataset.section='dashboard quiz settings';
+document.querySelector('#parentArea .content').prepend(hcUnifiedPanel);
+let hcUnifiedTargets=new Set();
+function hcUnifiedRender(){
+  hcUnifiedPanel.replaceChildren();
+  if(!session||!devices.length)return;
+  if(!hcUnifiedTargets.size)hcUnifiedTargets=new Set(devices.map(d=>d.id));
+  const heading=node('h3','🏠 통합 부모 관리 · 아이별 / 전체 설정');
+  hcUnifiedPanel.append(heading);
+  hcUnifiedPanel.append(node('p','여기서 대상을 선택하면 학습·보상·쇼츠·금지어가 선택한 아이들에게 각각 전송됩니다.','notice'));
+  const targets=node('div',undefined,'item');
+  const all=btn('전체 아이 선택',()=>{hcUnifiedTargets=new Set(devices.map(d=>d.id));hcUnifiedRender();});
+  targets.append(all);
+  targets.append(btn('선택 해제',()=>{hcUnifiedTargets.clear();hcUnifiedRender();}));
+  devices.forEach(d=>{
+    const label=node('label');
+    label.style.cssText='display:inline-flex;gap:5px;align-items:center;margin:8px 10px';
+    const chk=document.createElement('input');chk.type='checkbox';chk.checked=hcUnifiedTargets.has(d.id);
+    chk.onchange=()=>{if(chk.checked)hcUnifiedTargets.add(d.id);else hcUnifiedTargets.delete(d.id);};
+    label.append(chk,document.createTextNode(d.child_name));targets.append(label);
+  });
+  hcUnifiedPanel.append(targets);
+  function field(parent,label,value='',type='text'){
+    const wrap=node('label',undefined,'item');
+    wrap.style.cssText='display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:6px 0';
+    wrap.append(node('span',label)); const el=document.createElement(type==='textarea'?'textarea':'input');
+    if(type!=='textarea')el.type=type;
+    el.value=value;
+    el.style.cssText='min-width:160px;max-width:100%;flex:1;padding:8px;border:1px solid #becde3;border-radius:8px;font-size:16px';
+    wrap.append(el);parent.append(wrap);return el;
+  }
+  function fold(title){
+    const details=document.createElement('details');
+    details.style.cssText='margin:12px 0;border:1px solid #d1dded;border-radius:12px;padding:10px';
+    const summary=document.createElement('summary');summary.textContent=title;
+    summary.style.cssText='cursor:pointer;font-weight:700;padding:5px';
+    details.append(summary);hcUnifiedPanel.append(details);return details;
+  }
+  function selected(){
+    const list=devices.filter(d=>hcUnifiedTargets.has(d.id));
+    if(!list.length)throw Error('먼저 자녀를 선택해 주세요.');
+    return list;
+  }
+  async function send(kind,makePayload){
+    const list=selected();let ok=0;const failed=[];
+    for(const d of list){
+      try{
+        const payload=makePayload(d);
+        const rows=await insert('policy_commands',{
+          id:uuid(),device_id:d.id,policy_type:'HC_PARENT_'+kind,
+          payload_json:payload,status:'REQUESTED'
+        });
+        if(!Array.isArray(rows)||rows.length!==1)throw Error('명령 저장 결과 확인 실패');
+        ok++;
+      }catch(e){failed.push(d.child_name+': '+e.message);}
+    }
+    if(failed.length)throw Error(ok+'명 등록, '+failed.length+'명 실패 · '+failed.join('; '));
+    toast(ok+'명에게 전송 완료 · 자녀 수신/적용 결과는 별도 확인');
+  }
+  const filter=fold('🔒 유튜브 쇼츠 · 검색 금지어 설정');
+  const shorts=field(filter,'쇼츠 차단','', 'checkbox');shorts.checked=false;
+  const shortsMin=field(filter,'쇼츠 하루 허용분 (0=제한 없음)','0','number');shortsMin.min=0;shortsMin.max=120;
+  const search=field(filter,'검색 금지어 차단','','checkbox');search.checked=false;
+  const youtube=field(filter,'유튜브 감지','','checkbox');youtube.checked=true;
+  const chrome=field(filter,'크롬 감지','','checkbox');chrome.checked=true;
+  const google=field(filter,'구글 검색 감지','','checkbox');google.checked=true;
+  const terms=field(filter,'금지어 (쉼표 또는 줄바꿈 구분)','','textarea');
+  filter.append(node('p','한 자녀를 선택한 뒤 기존 설정 불러오기를 누를 수 있습니다. 여러 자녀에게 저장하면 현재 입력한 설정으로 각각 바뀝니다.','notice'));
+  filter.append(btn('선택 아이 설정 불러오기',async()=>{
+    const list=selected();if(list.length!==1)throw Error('설정 불러오기는 자녀 1명을 선택하세요.');
+    const rows=await query('hc_content_filters',{device_id:'eq.'+list[0].id,select:'*',limit:'1'});
+    if(!rows.length){toast('저장된 설정이 없습니다. 기본값을 표시합니다.');return;}
+    const x=rows[0];shorts.checked=!!x.shorts_blocked;shortsMin.value=String(x.shorts_limit_minutes||0);
+    search.checked=!!x.search_blocked;youtube.checked=x.filter_youtube!==false;
+    chrome.checked=x.filter_chrome!==false;google.checked=x.filter_google!==false;
+    terms.value=(x.forbidden_terms||[]).join('\n');toast('아이별 저장 설정 불러오기 완료');
+  }));
+  filter.append(btn('선택한 아이 / 전체 쇼츠·금지어 적용',async()=>{
+    const n=Number(shortsMin.value);
+    if(!Number.isInteger(n)||n<0||n>120)throw Error('쇼츠 허용시간은 0~120분입니다.');
+    const words=[...new Set(terms.value.split(/[,\n]/).map(x=>x.trim().toLowerCase().replace(/\s+/g,' ')).filter(x=>x.length>=2&&x.length<=60))];
+    if(words.length>100)throw Error('금지어는 최대 100개까지입니다.');
+    const list=selected();let ok=0;const failed=[];
+    for(const d of list){
+      try{
+        const result=await api('/rest/v1/hc_content_filters?on_conflict=device_id',{
+          method:'POST',headers:{Prefer:'resolution=merge-duplicates,return=representation'},
+          body:JSON.stringify({family_id:d.family_id,device_id:d.id,shorts_blocked:shorts.checked,
+            shorts_limit_minutes:n,search_blocked:search.checked,filter_youtube:youtube.checked,
+            filter_chrome:chrome.checked,filter_google:google.checked,forbidden_terms:words,
+            updated_at:new Date().toISOString()})
+        });
+        if(!Array.isArray(result)||result.length!==1)throw Error('저장 결과 확인 실패');
+        ok++;
+      }catch(e){failed.push(d.child_name+': '+e.message);}
+    }
+    if(failed.length)throw Error(ok+'명 성공, '+failed.length+'명 실패: '+failed.join('; '));
+    toast(ok+'명 설정 서버 저장 완료 · 자녀폰 동기화 대기');
+  },'primary'));
+  const quiz=fold('📚 문제 출제 · 선택 아이 또는 전체 배포');
+  const quizTitle=field(quiz,'문제 제목');
+  const quizPrompt=field(quiz,'문제 내용','','textarea');
+  const quizAnswer=field(quiz,'정답');
+  const quizReward=field(quiz,'정답 보상시간 (분)','2','number');quizReward.min=1;quizReward.max=240;
+  quiz.append(btn('선택한 아이 / 전체 문제 출제',async()=>{
+    const p=quizPrompt.value.trim(),a=quizAnswer.value.trim(),min=Number(quizReward.value);
+    if(!p||!a||!Number.isInteger(min)||min<1||min>240)throw Error('문제·정답·보상시간을 확인하세요.');
+    await send('QUIZ_SAVE',d=>({question:{id:0,title:quizTitle.value.trim(),prompt:p,type:'SHORT_ANSWER',
+      correctAnswer:a,rewardMinutes:min,targetChildName:d.child_name,category:'CUSTOM',
+      isInActiveQueue:true,isCustom:true},send:true}));
+  },'primary'));
+  const learn=fold('🎓 학습 설정 · 전체시간 보상 관리');
+  const learnOn=field(learn,'학습 보상 활성화','','checkbox');learnOn.checked=true;
+  const qCount=field(learn,'전체 시간 종료 시 문제 개수','3','number');
+  const qReward=field(learn,'문제 정답 기본 보상분','10','number');
+  const eReward=field(learn,'심부름 기본 보상분','20','number');
+  const rReward=field(learn,'독서 기본 보상분','30','number');
+  const errandApprove=field(learn,'심부름 부모 승인','','checkbox');errandApprove.checked=true;
+  const readingApprove=field(learn,'독서 부모 승인','','checkbox');readingApprove.checked=true;
+  learn.append(node('p','학습 시작/종료 및 개별 앱 학습 보상은 사용하지 않습니다. 쿠폰과 정답 보상은 전체시간에 추가됩니다.','notice'));
+  learn.append(btn('선택한 아이 / 전체 학습·보상 적용',async()=>{
+    const n=[qCount,qReward,eReward,rReward].map(x=>Number(x.value));
+    if(!n.every((v,i)=>Number.isInteger(v)&&v>=1&&v<=(i===0?30:240)))throw Error('문제 개수 및 보상시간 범위 오류');
+    await send('LEARNING_V2',()=>({enabled:learnOn.checked,count:n[0],quizReward:n[1],
+      errandReward:n[2],readingReward:n[3],errandApproval:errandApprove.checked,
+      readingApproval:readingApprove.checked}));
+  },'primary'));
+}
+
 const sampleLogs=[...alertPanel.querySelectorAll('.log')];const categoryButtons=[...appPanel.querySelectorAll('.switch')];
 const mapTitle=mapPanel.querySelector('h3 span');const mapNotice=mapPanel.querySelector('.notice');const originalMap=mapPanel.querySelector('.map');
 function clearLive(){locationBox.replaceChildren();appList.replaceChildren();alertList.replaceChildren();extraSettings.replaceChildren();for(const p of livePanels.values())p.body.replaceChildren();$('usedTime').textContent='기록 없음';$('limitLabel').textContent='/ 확인 중';timeNotice.textContent='선택한 자녀의 기록';$('sentQuestion').textContent='아직 조회하지 않았습니다.';$('quizResult').textContent='';$('questionList').replaceChildren();bank=[];}
@@ -150,7 +282,7 @@ const livePanels=new Map();for(const [id,title,icon] of [['reward','부모 쿠�
 const oldNav=nav;nav=function(s,b){activeSection=s;oldNav(s,b);if(device&&session&&livePanels.has(s))loadExtra(s).catch(err);};
 function line(parent,label,value){let row=node('div',undefined,'item');row.append(node('span',label),node('span',value??'기록 없음','small'));parent.append(row);return row;}
 function records(parent,rows,render){parent.replaceChildren();if(!rows.length){parent.append(node('p','기록 없음','notice'));return;}for(const r of rows){let row=node('div',undefined,'log');render(row,r);parent.append(row);}}
-async function selectDevice(id){device=devices.find(d=>d.id===id)||null;if(!device)return;chooser.value=id;generation++;clearLive();await refresh();}
+async function selectDevice(id){device=devices.find(d=>d.id===id)||null;if(!device)return;chooser.value=id;generation++;clearLive();hcUnifiedRender();await refresh();}
 async function refresh(){if(!device||!session)return;const d=device,g=++generation;detail.textContent=d.child_name+' · 마지막 수신 '+fmt(d.last_seen_at);status.textContent='조회 중';clearLive();const tasks=[refreshSummary(d,g),refreshGps(d,g),refreshApps(d,g),refreshAlerts(d,g),refreshQuiz(d,g)];if(livePanels.has(activeSection))tasks.push(loadExtra(activeSection,d,g));let results=await Promise.allSettled(tasks);if(current(g,d)){status.textContent=results.some(x=>x.status==='rejected')?'일부 조회 실패':'서버 조회 완료';for(const x of results)if(x.status==='rejected')console.warn(x.reason);}}
 async function refreshSummary(d,g){let [state]=await query('child_devices',{id:'eq.'+d.id,select:'weekday_limit_minutes,weekend_limit_minutes,last_seen_at,location_sharing_enabled'});let rows=await scoped('usage_events',d,{select:'package_name,used_minutes,synced_at',usage_date:'eq.'+date(),limit:'1000'});if(!current(g,d))return;if(!state)throw Error('기기 접근 권한 없음');Object.assign(d,state);let isWeekend=['Sat','Sun'].includes(new Intl.DateTimeFormat('en-US',{timeZone:'Asia/Seoul',weekday:'short'}).format(new Date()));let limit=state[isWeekend?'weekend_limit_minutes':'weekday_limit_minutes'];let used=rows.length?rows.reduce((n,r)=>n+(r.used_minutes||0),0):null; $('usedTime').textContent=mins(used);$('limitLabel').textContent='/ '+mins(limit);let pct=limit>0&&used!==null?Math.min(100,used/limit*100):0;timePanel.querySelector('.ring').style.background=`conic-gradient(#347cd0 0 ${pct}%,#e2edf9 ${pct}% 100%)`;timeNotice.textContent=rows.length?'앱별 수신 기록 합계 · 중복 여부는 기기 검증 필요':'오늘 수신한 사용 기록 없음';if(used!==null&&limit!=null)timeNotice.textContent+=' · 남은 시간 '+mins(Math.max(0,limit-used));$('hours').value=limit!=null&&limit%60===0?limit/60:'';extraSettings.replaceChildren();// V1.3.13: preserve panel layout; native scrollable hour/minute controls replace raw 180-minute entry.
 function hcHourMinutePicker(label,total){
